@@ -444,37 +444,232 @@ function remove(id){
 
 // ── Einkaufszettel: abgehakt = gekauft = aufgefüllt ───────────────────────
 // Der Einkauf speichert die Chargenreferenz auch für ein späteres Enthaken.
-/** @param {any} shopItem @param {boolean} done */
-function onBought(shopItem,done){
-  if(!shopItem)return;
-  if(!done){
-    var m=shopItem.stock;
-    if(!m)return;
-    delete shopItem.stock;
-    var le=m.log?logById(m.log):null;
-    if(le&&le.u)return;// im Verlauf schon rückgängig gemacht
-    var back=byId(m.pid);
-    if(back){
-      debit(back,m.n,m.lot);
-      if(le){le.u=1;le.rev=nextRev();}
-      touch(back);
-    }
-    return;
+// Welcher Vorrats-Artikel gemeint ist, sucht pantryShopMatch unter allem, was
+// schon einmal gekauft wurde (#386): gemerkt, gleicher Name oder eindeutig als
+// Wort → direkt gebucht; nur übers Grundwort oder mehrdeutig → kurze Auswahl
+// (Kandidaten, „📷 Scannen“, neu anlegen). Die Wahl wird gemerkt
+// (S.pantryShopMap {Schlüssel: {p: Artikel-ID}}, gerätelokal).
+function shopMem(){if(!S.pantryShopMap||typeof S.pantryShopMap!=='object')S.pantryShopMap={};return S.pantryShopMap;}
+/** @param {string} n */
+function shopMatch(n){return pantryShopMatch(items(),n,shopMem(),logArr());}
+/** @param {string} n @param {string} id */
+function learnShop(n,id){var k=pantryKey(n);if(k)shopMem()[k]={p:id};}
+// Buchung eines Zettel-Eintrags zurücknehmen (Enthaken, andere Zuordnung).
+/** @param {any} shopItem */
+function unbook(shopItem){
+  var m=shopItem.stock;
+  if(!m)return;
+  delete shopItem.stock;
+  var le=m.log?logById(m.log):null;
+  if(le&&le.u)return;// im Verlauf schon rückgängig gemacht
+  var back=byId(m.pid);
+  if(back){
+    debit(back,m.n,m.lot);
+    if(le){le.u=1;le.rev=nextRev();}
+    touch(back);
   }
-  var feature=NTFeat.byId('pantry');
-  if(!shopItem.n||shopItem.stock||(feature&&NTFeat.isOff(feature)))return;
-  var it=findByName(shopItem.n);
+}
+// Zettel-Eintrag in den Vorrat buchen: auf `it` oder (null) als neuer Artikel.
+/** @param {any} shopItem @param {any} it @param {boolean} [learn] Zuordnung merken */
+function shopBook(shopItem,it,learn){
+  if(shopItem.stock)unbook(shopItem);
   if(!it){
-    var weight=/^(\d+(?:[.,]\d+)?)\s*(g|kg)$/i.exec(String(shopItem.q||'').trim());
-    it={id:'einkauf-'+shopItem.id,n:shopItem.n,ic:shopItem.ic||guessIc(shopItem.n),loc:'',c:shopItem.c||guessCat(shopItem.n),q:0,g:weight?num(weight[1])*(weight[2].toLowerCase()==='kg'?1000:1):0,min:0,ts:Date.now()};
-    delete tomb()[it.id];
-    items().push(it);
-  }else if(!it.c&&shopItem.c)it.c=shopItem.c;
+    it=findByName(shopItem.n);
+    if(!it){
+      var weight=/^(\d+(?:[.,]\d+)?)\s*(g|kg)$/i.exec(String(shopItem.q||'').trim());
+      it={id:'einkauf-'+shopItem.id,n:shopItem.n,ic:shopItem.ic||guessIc(shopItem.n),loc:'',c:shopItem.c||guessCat(shopItem.n),q:0,g:weight?num(weight[1])*(weight[2].toLowerCase()==='kg'?1000:1):0,min:0,ts:Date.now()};
+      if(byId(it.id))it.id=uid('p');
+      delete tomb()[it.id];
+      items().push(it);
+    }
+  }
+  if(!it.c&&shopItem.c)it.c=shopItem.c;
+  if(plOf(it)===null&&(shopItem.pl===1||shopItem.pl===0))it.pl=shopItem.pl;
+  var before=pantryNeed(it.q,it.min);
   var n=pantryBought(shopItem.q,it);
   var e=refill(it,n,'zettel');
   if(e)shopItem.stock={pid:it.id,n:e.d,log:e.id,lot:e.lots[0].id};
+  if(learn)learnShop(shopItem.n,it.id);
+  touch(it);afterChange(it,before);
+  if(e)showToast('Vorrat: '+(it.ic||'')+' '+it.n+' +'+fmtN(e.d)+(it.pl===1&&plRemind()?' · 🧴 in Plastik':''));
+  return e;
+}
+/** @param {any} shopItem @param {boolean} done */
+function onBought(shopItem,done){
+  if(!shopItem)return;
+  if(!done){unbook(shopItem);if(_shopAsk===shopItem.id&&isOpen('pantryShopOv'))closeOv('pantryShopOv');return;}
+  if(!shopItem.n||shopItem.stock||pantryOff())return;
+  var m=shopMatch(shopItem.n);
+  if(m&&(!m.it||m.src==='guess')){
+    // Erst nach dem Speichern des Hakens fragen (toggle speichert danach).
+    var sid=shopItem.id;
+    setTimeout(function(){var s=shopById(sid);if(s&&s.d&&!s.stock)shopAskOpen(sid);},0);
+    return;
+  }
+  shopBook(shopItem,m?m.it:null,false);
+}
+// Auswahl „Welches Produkt?“ zu einem abgehakten Zettel-Eintrag; auch für eine
+// spätere Korrektur (Zeile „→ Vorrat: …“ auf dem Zettel).
+var _shopAsk='';
+/** @param {string} sid */
+function shopAskOpen(sid){
+  var s=shopById(sid);if(!s||pantryOff())return;
+  _shopAsk=sid;renderShopAsk();openOv('pantryShopOv');
+}
+function renderShopAsk(){
+  var el=document.getElementById('pantryShopBody'),sub=document.getElementById('pantryShopSub');
+  var s=shopById(_shopAsk);
+  if(!el||!s)return;
+  if(sub)sub.textContent='„'+s.n+'“ vom Zettel — in den Vorrat buchen als:';
+  var m=shopMatch(s.n),cur=s.stock?byId(s.stock.pid):null;
+  var cands=(m?m.cands:[]).slice();
+  if(cur&&cands.indexOf(cur)<0)cands.unshift(cur);
+  if(m&&m.it&&cands.indexOf(m.it)<0)cands.unshift(m.it);
+  cands=cands.slice(0,6);
+  var same=findByName(s.n);
+  el.innerHTML=(cands.length?cands.map(function(it){
+      var on=cur===it;
+      return '<button type="button" class="pantry-soon'+(on?' is-on':'')+'" data-act="NTPantry.shopPick" data-args="'+args([it.id])+'">'
+        +'<span aria-hidden="true">'+esc(icOf(it))+'</span><span>'+esc(it.n)+(it.pl===1?' 🧴':'')+'<small style="display:block;color:var(--mu);font-size:11px;">'+esc(amountText(it))+(on?' · jetzt gebucht':'')+'</small></span><span aria-hidden="true">'+(on?'✓':'›')+'</span></button>';
+    }).join(''):'<div class="pantry-charge-note">Kein ähnlicher Artikel im Vorrat.</div>')
+    +'<button type="button" class="seb" data-act="NTPantry.shopAskScan">📷 Produkt scannen</button>'
+    +(same&&cands.indexOf(same)>=0?'':'<button type="button" class="seb" data-act="NTPantry.shopPick" data-args=\'[""]\'>＋ Neuer Artikel „'+esc(s.n)+'“</button>')
+    +'<button type="button" class="seb" data-act="NTPantry.shopSkip">Nicht in den Vorrat</button>'
+    +'<div class="pantry-charge-note" style="margin-top:8px;">Die Wahl merkt sich die App — beim nächsten Mal wird „'+esc(s.n)+'“ ohne Rückfrage gebucht.</div>';
+}
+/** @param {string} pid '' = neuer Artikel */
+function shopPick(pid){
+  var s=shopById(_shopAsk);if(!s){closeOv('pantryShopOv');return;}
+  var it=pid?byId(pid):null;
+  if(pid&&!it)return;
+  if(it&&s.stock&&s.stock.pid===it.id){learnShop(s.n,it.id);saveS();closeOv('pantryShopOv');return;}
+  var e=shopBook(s,it,true);
+  if(!pid&&e)learnShop(s.n,e.pid);
+  saveS();if(window.NTShop)NTShop.render();
+  closeOv('pantryShopOv');
+}
+function shopSkip(){
+  var s=shopById(_shopAsk);
+  if(s&&s.stock){unbook(s);saveS();if(window.NTShop)NTShop.render();}
+  closeOv('pantryShopOv');
+  showToast('Nicht in den Vorrat gebucht');
+}
+// Einmal scannen: bekannter Code → dieser Artikel; neuer Code → Artikel mit
+// Name, Packungsgröße und Plastik-Angabe von Open Food Facts anlegen.
+function shopAskScan(){
+  var sid=_shopAsk;
+  if(!window.NTPicker||!NTPicker.scanFor){showToast('Scanner nicht geladen');return;}
+  NTPicker.scanFor({title:'🏷️ Produkt scannen',serial:false,
+    known:function(code){
+      var it=findByBc(code),s=shopById(sid);
+      if(!it||!s)return '';
+      NTPicker.closePicker();
+      shopBook(s,it,true);saveS();if(window.NTShop)NTShop.render();
+      closeOv('pantryShopOv');
+      return '✓ '+it.n;
+    },
+    unknown:function(code,prod){
+      var s=shopById(sid);if(!s)return '';
+      var name=prod&&prod.name?String(prod.name).slice(0,60):s.n;
+      var it=findByName(name);
+      if(!it){
+        it={id:uid('p'),n:name,ic:s.ic&&s.ic!=='🛒'?s.ic:guessIc(name),loc:homeLoc(name,s.c||guessCat(name),prod?pantryOffPlace(prod.cats):''),c:s.c||guessCat(name),q:0,g:prod&&+prod.g>0?+prod.g:0,min:0,ts:Date.now(),rev:nextRev()};
+        items().push(it);
+      }
+      addBc(it,code);
+      if(prod&&(prod.pl===1||prod.pl===0)&&plOf(it)===null)it.pl=prod.pl;
+      shopBook(s,it,true);saveS();if(window.NTShop)NTShop.render();
+      closeOv('pantryShopOv');
+      return '';
+    }});
+}
+// Für die Zeile auf dem Zettel: wohin der Eintrag gebucht ist (null = nicht).
+/** @param {any} shopItem */
+function shopInfo(shopItem){
+  var it=shopItem&&shopItem.stock?byId(shopItem.stock.pid):null;
+  return it?{n:it.n,ic:icOf(it)}:null;
+}
+
+// ── Plastik ja/nein (#386) ──────────────────────────────────────────────────
+// Feld `pl` am Vorrats-Artikel: 1 in Plastik, 0 ohne, fehlt = unbekannt. Quelle:
+// Open Food Facts beim Scan (pantryOffPlastic), sonst von Hand; reist im Sync.
+// Ein Zettel-Eintrag ohne Vorrats-Artikel trägt es selbst (`pl` am Eintrag).
+// S.plRemind: beim Einkauf erinnern (gerätelokal, Standard aus).
+/** @param {any} it */
+function plOf(it){return it&&(it.pl===1||it.pl===0)?it.pl:null;}
+function plRemind(){return !!S.plRemind;}
+/** @param {any} shopItem */
+function shopTarget(shopItem){
+  if(!shopItem)return null;
+  if(shopItem.stock){var b=byId(shopItem.stock.pid);if(b)return b;}
+  var m=shopMatch(shopItem.n);
+  return m&&m.it&&m.src!=='guess'?m.it:null;
+}
+// Plastik eines Zettel-Eintrags: 1 | 0 | null.
+/** @param {any} shopItem */
+function plasticOf(shopItem){
+  var it=shopTarget(shopItem),v=plOf(it);
+  if(v!==null)return v;
+  return shopItem&&(shopItem.pl===1||shopItem.pl===0)?shopItem.pl:null;
+}
+// Von Hand am Zettel gesetzt: auch am passenden Vorrats-Artikel merken.
+/** @param {any} shopItem @param {number|null} v */
+function setPlastic(shopItem,v){
+  var it=shopTarget(shopItem);
+  if(!it||plOf(it)===v)return;
+  if(v===null)delete it.pl;else it.pl=v;
   touch(it);
-  if(e)showToast('Vorrat: '+(it.ic||'')+' '+it.n+' +'+fmtN(e.d));
+}
+/** @param {boolean} on */
+function setPlRemind(on){
+  if(on)S.plRemind=1;else delete S.plRemind;
+  saveS();if(window.NTShop)NTShop.render();
+  showToast(on?'🧴 Erinnerung beim Einkauf an':'Plastik-Erinnerung aus');
+}
+
+// ── 🏷️ Scannen am Einkaufszettel (#386) ─────────────────────────────────────
+// Serienscan im Laden oder beim Auspacken: ein bekannter Code hakt den passenden
+// offenen Eintrag ab und bucht ihn (ohne Eintrag: nur gebucht). Neue Codes
+// landen wie beim Vorrats-Scan in der Liste zum Zuordnen; danach wird der
+// passende Eintrag ebenfalls abgehakt (`_scanShop`).
+var _scanShop=false;
+function shopScan(){
+  if(pantryOff()){showToast('Der Vorrat ist ausgeschaltet (Mehr → Funktionen)');return;}
+  if(!window.NTPicker||!NTPicker.scanFor){showToast('Scanner nicht geladen');return;}
+  _scanMode='in';_scanShop=true;
+  _scanLog=[];_scanLast=null;
+  NTPicker.scanFor({title:'🏷️ Einkauf scannen',serial:true,known:shopScanKnown,unknown:scanUnknown});
+  renderScanList();
+}
+// Offener Zettel-Eintrag für einen Vorrats-Artikel: gebucht/gemerkt/gleicher Name.
+/** @param {any} it */
+function shopOpenFor(it){
+  var a=shopList().filter(function(s){return !s.d&&s.n;});
+  for(var i=0;i<a.length;i++){var m=shopMatch(a[i].n);if(m&&m.it===it&&m.src!=='guess')return a[i];}
+  return null;
+}
+// Gebuchten Artikel auf dem Zettel abhaken (Buchung schon erfolgt: `e`).
+/** @param {any} it @param {any} e */
+function shopTick(it,e){
+  var s=e?shopOpenFor(it):null;
+  if(!s||!window.NTShop)return null;
+  s.stock={pid:it.id,n:e.d,log:e.id,lot:e.lots[0].id};
+  learnShop(s.n,it.id);
+  NTShop.toggle(s.id);
+  return s;
+}
+/** @param {string} code */
+function shopScanKnown(code){
+  var it=findByBc(code);
+  if(!it)return scanKnown(code);
+  var now=Date.now();
+  if(!pantryScanAccept(_scanLast,code,now))return '⏸ '+(it.ic||'')+' '+it.n+' gerade gezählt — für ein weiteres Stück kurz absetzen und neu scannen';
+  _scanLast={code:code,t:now};
+  var before=pantryNeed(it.q,it.min),e=refill(it,1,'scan');
+  touch(it);afterChange(it,before);
+  if(e){_scanLog.unshift({id:e.id,n:it.n,ic:it.ic||'',d:e.d});renderScanList();}
+  var s=shopTick(it,e);
+  return (s?'✓ abgehakt: ':'＋ ')+(it.ic||'')+' '+it.n+(s?'':' (nicht auf dem Zettel)')+(it.pl===1&&plRemind()?' · 🧴 in Plastik':'');
 }
 
 // ── Kochbuch: „Fertig gekocht“ zieht ab ───────────────────────────────────
@@ -1009,7 +1204,7 @@ function row(it,ro,part){
   return '<div class="pt-row'+(open?' is-open':'')+'">'
     +'<button type="button" class="pt-main" data-act="NTPantry.toggleRow" data-args="'+args([key])+'" aria-expanded="'+open+'">'
       +'<span class="pt-ic" aria-hidden="true">'+esc(icOf(it))+'</span>'
-      +'<span class="pt-txt"><b class="pt-n">'+(it.auto&&part!=='o'?'🔁 ':'')+esc(it.n)+'</b><small>'+sub.join(' · ')+'</small></span>'
+      +'<span class="pt-txt"><b class="pt-n">'+(it.auto&&part!=='o'?'🔁 ':'')+esc(it.n)+(it.pl===1?' <span title="in Plastik verpackt" aria-label="in Plastik verpackt">🧴</span>':'')+'</b><small>'+sub.join(' · ')+'</small></span>'
       +'<span class="pt-q'+(q>0?'':' is-zero')+'">'+fmtN(q)+'<small>'+(part==='o'?'offen':'Stück')+'</small></span>'
     +'</button>'
     +(open?'<div class="pt-acts">'
@@ -1534,6 +1729,8 @@ function renderMore(){
   }
   var chk=/** @type {HTMLInputElement} */ (document.getElementById('pantryAskChk'));
   if(chk)chk.checked=askOn();
+  var plc=/** @type {HTMLInputElement} */ (document.getElementById('pantryPlChk'));
+  if(plc)plc.checked=plRemind();
   var mu=document.getElementById('pantryAskMuted'),n=mutedKeys().length;
   if(mu)mu.innerHTML=n?'<div class="pantry-min-sug"><span>Für '+n+(n===1?' Namen':' Namen')+' fragt die App nicht mehr (dreimal hintereinander „Nicht aus dem Vorrat“).</span>'
     +'<button type="button" class="seb" data-act="NTPantry.askUnmute">Wieder fragen</button></div>':'';
@@ -1635,11 +1832,12 @@ function openItem(id){
   setVal('pantryItemOd',it?(it.od===0?'0':String(openDays(it)||'')):'');
   _odShown=val('pantryItemOd');
   setVal('pantryItemUseQ','1');
+  setVal('pantryItemPl',it&&plOf(it)!==null?String(it.pl):'');
   var au=/** @type {HTMLInputElement} */ (document.getElementById('pantryItemAuto'));
   if(au)au.checked=!!(it&&it.auto);
   var ld=document.getElementById('pantryItemLead');
   if(ld)ld.textContent=lead()+(lead()===1?' Tag':' Tage');
-  _pendingBc='';_pendingN=1;
+  _pendingBc='';_pendingN=1;_pendingPl=null;
   var sel=document.getElementById('pantryItemLoc');
   if(sel)sel.innerHTML=locOptions(it?it.loc:chipLoc());
   var cs=document.getElementById('pantryItemCat');
@@ -1699,9 +1897,11 @@ function saveItem(){
     if(t){
       var code=_pendingBc;_pendingBc='';
       addBc(t,code);scanDrop(code);
-      var b0=pantryNeed(t.q,t.min);
-      if(_scanMode==='out')take(t,_pendingN||1,'verbrauch','scan');else refill(t,_pendingN||1,'scan');
+      var b0=pantryNeed(t.q,t.min),eA=null;
+      if(_pendingPl!==null&&plOf(t)===null)t.pl=_pendingPl;
+      if(_scanMode==='out')take(t,_pendingN||1,'verbrauch','scan');else eA=refill(t,_pendingN||1,'scan');
       touch(t);afterChange(t,b0);
+      if(_scanShop&&eA)shopTick(t,eA);
       closeOv('pantryItemOv');
       showToast('🏷️ Barcode bei „'+t.n+'“ gespeichert · '+fmtN(t.q)+' Stück');
       return;
@@ -1727,6 +1927,8 @@ function saveItem(){
   it.c=val('pantryItemCat')||guessCat(n);
   it.g=num(val('pantryItemG'));
   it.min=num(val('pantryItemMin'));
+  var plV=val('pantryItemPl');
+  if(plV==='1'||plV==='0')it.pl=+plV;else delete it.pl;
   // „Nach dem Öffnen lagern in“: gespeichert nur, was vom Vorschlag abweicht.
   var olV=val('pantryItemOl')||'-';
   if(olV===openLocSuggest(it.n,catOf(it),_offCool))delete it.ol;else it.ol=olV;
@@ -1786,8 +1988,12 @@ function saveItem(){
     if(wanted<cur&&!isNew)take(it,cur-wanted,'korrektur','hand');
   }
   newRows.forEach(function(lot){refill(it,lot.q,'hand',lot.mhd,lot.vd,'',lot.op);});
-  if(_pendingBc&&isNew){addBc(it,_pendingBc);scanDrop(_pendingBc);_pendingBc='';}
+  var fromScan=!!(_pendingBc&&isNew);
+  if(fromScan){addBc(it,_pendingBc);scanDrop(_pendingBc);_pendingBc='';}
   touch(it);
+  // Vom 🏷️ Scannen am Zettel: den passenden Eintrag abhaken (Buchung von eben).
+  var eS=fromScan&&_scanShop?logArr()[0]:null;
+  if(eS&&eS.pid===it.id&&eS.k==='kauf'&&eS.lots&&eS.lots.length)shopTick(it,eS);
   _editId=null;
   closeOv('pantryItemOv');
   afterChange(it,before);
@@ -1817,10 +2023,12 @@ var _scanAsk=[];     // unbekannte Codes [{code,name,g,count,mode}]
 /** @type {any} */
 var _scanLast=null;  // {code,t} zuletzt gezählter Code
 var _pendingN=1;     // Stück für die Buchung eines zugeordneten neuen Codes
+/** @type {number|null} */
+var _pendingPl=null; // Plastik laut Open Food Facts für den neuen Code
 /** @param {string} mode 'in' | 'out' */
 function scan(mode){
   if(!window.NTPicker||!NTPicker.scanFor){showToast('Scanner nicht geladen');return;}
-  _scanMode=mode==='out'?'out':'in';
+  _scanMode=mode==='out'?'out':'in';_scanShop=false;
   _scanLog=[];_scanLast=null;
   NTPicker.scanFor({
     title:_scanMode==='out'?'🏷️ Vorrat: verbrauchen':'🏷️ Vorrat: einbuchen',
@@ -1853,7 +2061,7 @@ function scanUnknown(code,prod){
   _scanLast={code:code,t:Date.now()};
   var q=scanAskOf(code);
   if(q)q.count++;
-  else _scanAsk.unshift({code:code,name:prod&&prod.name?String(prod.name):'',g:prod&&+prod.g>0?+prod.g:0,place:prod?pantryOffPlace(prod.cats):'',open:prod?pantryOffOpen(prod.keep):null,count:1,mode:_scanMode});
+  else _scanAsk.unshift({code:code,name:prod&&prod.name?String(prod.name):'',g:prod&&+prod.g>0?+prod.g:0,place:prod?pantryOffPlace(prod.cats):'',open:prod?pantryOffOpen(prod.keep):null,pl:prod&&(prod.pl===1||prod.pl===0)?prod.pl:null,count:1,mode:_scanMode});
   renderScanList();
   return '🏷️ '+(prod&&prod.name?prod.name:'Unbekannter Code')+' — unten in der Liste zuordnen';
 }
@@ -1888,7 +2096,8 @@ function scanResolve(code){
   if(window.NTPicker&&NTPicker.closePicker)NTPicker.closePicker();
   _scanMode=a.mode==='out'?'out':'in';
   openItem('');
-  _pendingBc=code;_pendingN=a.count||1;_offPlace=a.place||'';
+  _pendingBc=code;_pendingN=a.count||1;_offPlace=a.place||'';_pendingPl=a.pl===1||a.pl===0?a.pl:null;
+  setVal('pantryItemPl',_pendingPl===null?'':String(_pendingPl));
   // Lagerhinweis der Packung: Frist und „gekühlt“ nach dem Öffnen (pantryOffOpen).
   if(a.open){_offCool=!!a.open.cool;if(a.open.days)setVal('pantryItemOd',String(a.open.days));}
   setVal('pantryItemName',a.name||'');
@@ -1949,6 +2158,7 @@ function reportHtml(){
       +'<div>🍽️ Verbraucht: <b>'+fmtN(m.used.q)+(m.used.q===1?' Packung':' Packungen')+'</b>'+(m.used.top.length?' · meist '+esc(topText(m.used.top,true)):'')+'</div>'
       +(m.share!==null?'<div>Anteil weggeworfen: <b>'+m.share+' %</b></div>':'')
       +(prev?'<small>Vormonat ('+esc(MONTHS[(+prev.m.split('-')[1])-1])+'): '+fmtN(prev.waste.q)+' weggeworfen, '+fmtN(prev.used.q)+' verbraucht'+(prev.share!==null?' · '+prev.share+' %':'')+'</small>':'')
+      +plasticHtml(m.m,prev?prev.m:'')
       +'</div>';
   });
   if(r.often.length){
@@ -1958,6 +2168,19 @@ function reportHtml(){
     }).join('');
   }
   return html;
+}
+// 🧴 Plastik im Monat (#386): Anteil der Käufe, Vormonat, häufigste Artikel.
+/** @param {string} m JJJJ-MM @param {string} pm Vormonat oder '' */
+function plasticHtml(m,pm){
+  var r=pantryPlasticMonth(logArr(),items(),m);
+  if(!(r.q>0))return '';
+  var p=pm?pantryPlasticMonth(logArr(),items(),pm):null;
+  return '<div class="pantry-pl-month">🧴 In Plastik gekauft: <b>'+(r.share!==null?r.share+' %':'–')+'</b>'
+    +' ('+fmtN(r.pl)+' von '+fmtN(r.q)+(r.q===1?' Packung':' Packungen')+(r.unk?', '+fmtN(r.unk)+' ohne Angabe':'')+')'
+    +(r.top.length?' · meist '+esc(topText(r.top,true)):'')
+    +(p&&p.share!==null?'<small>Vormonat: '+p.share+' %'+(r.share!==null&&r.share!==p.share?(r.share<p.share?' · weniger Plastik ✓':' · mehr Plastik'):'')+'</small>':'')
+    +(r.unk&&!r.pl?'<small>Plastik ja/nein im Artikel unter „Verpackung“ eintragen — die App merkt es sich.</small>':'')
+    +'</div>';
 }
 /** @param {boolean} on */
 function reportToggle(on){_reportOpen=!!on;}
@@ -2237,8 +2460,9 @@ function photoPrompt(){
 function receiptPrompt(){
   return 'Auf den Fotos ist ein Kassenbon eines Supermarkts, Discounters oder einer Drogerie in Deutschland (bei mehreren Fotos Teile desselben Bons).\n'
     +'Lies die gekauften Artikel und gib AUSSCHLIESSLICH dieses JSON zurück, ohne Fließtext und ohne Markdown:\n'
-    +'{"artikel":[{"bon":"H-MILCH 1,5%","name":"H-Milch 1,5 %","stueck":2,"g":1000,"ort":"vorrat"}]}\n'
+    +'{"datum":"2026-11-28","artikel":[{"bon":"H-MILCH 1,5%","name":"H-Milch 1,5 %","stueck":2,"g":1000,"ort":"vorrat"}]}\n'
     +'Regeln:\n'
+    +'- "datum": Kaufdatum laut Bon als JJJJ-MM-TT, nur wenn lesbar, sonst "".\n'
     +'- "bon": die Artikelzeile, wie sie auf dem Bon steht, OHNE Preis.\n'
     +'- "name": lesbarer deutscher Name ohne Marke, Bon-Kürzel aufgelöst („JOGH.NAT.3,8%“ → „Joghurt natur 3,8 %“, „SPAG.“ → „Spaghetti“).\n'
     +'- "stueck": Anzahl laut Bon („2 x“ oder Mengenzeile), sonst 1. Lose Ware nach Gewicht: 1.\n'
@@ -2252,14 +2476,21 @@ function receiptPrompt(){
 // Ort, Kategorie und Packungsgröße; sonst Kategorie geraten und Ort nach Art.
 /** @param {any} x {n,q,g,loc,mhd,vd,bon} */
 function foundRow(x){
-  var ex=findByName(x.n),bon=_photoMode==='bon';
+  var bon=_photoMode==='bon',ex=findByName(x.n);
+  // Kassenbon (#386): derselbe Abgleich wie beim Abhaken auf dem Zettel, und
+  // was am Kaufdatum schon eingebucht wurde (Zettel, Scan …), ist abgewählt.
+  if(bon&&!ex){var mm=shopMatch(x.n);if(mm&&mm.it&&mm.src!=='guess')ex=mm.it;}
+  var booked=bon&&ex?pantryBoughtOn(logArr(),_bonDate||today(),ex.id):0;
+  var q=booked>0?roundQty(Math.max(0,x.q-booked)):x.q;
   var c=ex?catOf(ex):guessCat(x.n);
   var l=bon?((ex&&ex.loc)||x.loc||pantryHomeLoc(x.n,c,locs())):(x.loc||(ex&&ex.loc)||'');
   var sh=bon?shopByName(x.n):null;
-  return {n:x.n,q:x.q,g:x.g||(ex&&+ex.g>0?+ex.g:0),loc:l,c:c,mhd:x.mhd||'',vd:x.vd||'',bon:x.bon||'',on:true,ex:!!ex,shop:sh?sh.id:'',
+  return {n:x.n,q:q>0?q:x.q,g:x.g||(ex&&+ex.g>0?+ex.g:0),loc:l,c:c,mhd:x.mhd||'',vd:x.vd||'',bon:x.bon||'',on:!(booked>0&&q<=0),ex:!!ex,shop:sh?sh.id:'',
+    pid:ex?ex.id:'',pn:ex&&pantryKey(ex.n)!==pantryKey(x.n)?ex.n:'',pl:ex?plOf(ex):null,booked:booked,dup:booked>0?(q>0?'part':'all'):(bon&&_bonDate?'miss':''),
     old:pantryOldDate(x.mhd||'',x.vd||'',today())};
 }
 var _oldAsk=false;   // Rückfrage vor dem Übernehmen: von der KI gelesene Daten liegen lange zurück
+var _bonDate='';     // Kaufdatum vom Bon (pantryReceiptDate), '' = nicht lesbar
 function analyzePhotos(){
   if(!_photos.length)return;
   var no=noAiText();
@@ -2274,11 +2505,12 @@ function analyzePhotos(){
   callClaude('claude-sonnet-5-5',content,bon?3000:2048,function(text){
     if(_photoMode!==mode)return;// inzwischen umgeschaltet
     var ids=locs().map(function(l){return l.id;}),partial=false,list;
-    if(bon){var r=parsePantryReceipt(text,ids);list=r.items;partial=r.partial;}
-    else list=parsePantryPhoto(text,ids);
+    if(bon){var r=parsePantryReceipt(text,ids);list=r.items;partial=r.partial;_bonDate=pantryReceiptDate(text,today());}
+    else{list=parsePantryPhoto(text,ids);_bonDate='';}
     _found=list.map(foundRow);_oldAsk=false;
-    var n=_found.length;
-    photoStatus(n?(n+(bon?' Artikel vom Bon gelesen':' Lebensmittel erkannt')+(partial?' — die Antwort war unvollständig, bitte mit dem Bon vergleichen':'')+' — prüfen, anpassen, übernehmen.')
+    var n=_found.length,dupN=_found.filter(function(x){return x.dup==='all';}).length;
+    var when=bon?(_bonDate?' Bon vom '+fmtD(_bonDate)+(dupN?': '+dupN+(dupN===1?' Artikel war':' Artikel waren')+' an dem Tag schon eingebucht (abgewählt)':': nichts davon war schon eingebucht')+'.':' Kein Kaufdatum lesbar — verglichen mit heute.'):'';
+    photoStatus(n?(n+(bon?' Artikel vom Bon gelesen':' Lebensmittel erkannt')+(partial?' — die Antwort war unvollständig, bitte mit dem Bon vergleichen':'')+'.'+when+' Prüfen, anpassen, übernehmen.')
       :(bon?'Auf dem Foto war kein Kassenbon zu lesen. Den Bon glatt und ganz aufs Bild, bei langen Bons in zwei Fotos.':'Nichts erkannt. Ein schärferes Foto hilft.'),!n||partial);
     renderPhotos();
   },function(err){
@@ -2294,7 +2526,10 @@ function renderFound(){
   var bon=_photoMode==='bon';
   el.innerHTML='<div class="lbl" style="margin-top:14px;">'+(bon?'Vom Bon':'Erkannt')+'</div>'
     +_found.map(function(x,i){
-      var notes=[x.bon?'Bon: '+x.bon:'',x.ex?'steht schon im Vorrat — wird dazugezählt':'',x.shop?'🛒 steht auf dem Zettel — wird abgehakt':'',
+      var day=fmtD(_bonDate||today());
+      var notes=[x.bon?'Bon: '+x.bon:'',
+        x.dup==='all'?'✓ am '+day+' schon eingebucht ('+fmtN(x.booked)+' Stück) — abgewählt':(x.dup==='part'?'am '+day+' schon '+fmtN(x.booked)+' Stück eingebucht — nur der Rest':(x.dup==='miss'?'fehlt noch im Vorrat — einbuchen?':'')),
+        x.ex&&!x.dup?'steht schon im Vorrat'+(x.pn?' als „'+x.pn+'“':'')+' — wird dazugezählt':(x.pn?'als „'+x.pn+'“':''),x.pl===1?'🧴 in Plastik':'',x.shop?'🛒 steht auf dem Zettel — wird abgehakt':'',
         x.vd?'Verbr. bis '+fmtD(x.vd):'',x.mhd?'MHD '+fmtD(x.mhd):'',+x.g>0?'à '+fmtN(x.g)+' g':''].filter(Boolean);
       return '<div class="pantry-found'+(x.on?'':' is-off')+'">'
         +'<label class="pantry-found-on"><input type="checkbox" '+(x.on?'checked ':'')+'onchange="NTPantry.foundSet('+i+',\'on\',this.checked)" aria-label="'+esc(x.n)+' übernehmen"></label>'
@@ -2320,7 +2555,7 @@ function foundSet(i,k,v){
 // Zettel-Eintrag die Buchung schon als `stock` trägt (Ent-haken nimmt genau sie zurück).
 /** @param {any} x */
 function bonApply(x){
-  var it=findByName(x.n),before=0;
+  var it=(x.pid&&byId(x.pid))||findByName(x.n),before=0;
   if(!it){
     it={id:uid('p'),n:x.n,ic:guessIc(x.n),loc:x.loc||'',c:x.c||guessCat(x.n),q:0,g:+x.g>0?+x.g:0,min:0,mhd:'',vd:'',ts:Date.now(),rev:nextRev()};
     items().push(it);
@@ -2356,15 +2591,15 @@ function foundApply(how){
   if(!how&&oldOnes().length){_oldAsk=true;renderFound();return;}
   if(how==='clear')oldOnes().forEach(function(x){x.mhd='';x.vd='';x.old='';});
   _oldAsk=false;
-  var n=0,ticked=0,bon=_photoMode==='bon';
+  var n=0,ticked=0,bon=_photoMode==='bon',pl=0;
   _found.forEach(function(x){
     if(!x.on||!x.n)return;
-    if(bon){var r=bonApply(x);if(r)n++;if(r===2)ticked++;}
+    if(bon){var r=bonApply(x);if(r)n++;if(r===2)ticked++;var bi=(x.pid&&byId(x.pid))||findByName(x.n);if(r&&bi&&bi.pl===1)pl++;}
     else if(add(x.n,x.q||1,x.g,x.loc,'',0,{mhd:x.mhd,vd:x.vd},'foto',x.c))n++;
   });
   _found=[];_photos=[];
   closeOv('pantryPhotoOv');
-  showToast(n?(n+' Artikel im Vorrat ✓'+(ticked?' · '+ticked+' auf dem Zettel abgehakt':'')):'Nichts übernommen');
+  showToast(n?(n+' Artikel im Vorrat ✓'+(ticked?' · '+ticked+' auf dem Zettel abgehakt':'')+(pl&&plRemind()?' · 🧴 '+pl+' von '+n+' in Plastik':'')):'Nichts übernommen',pl&&plRemind()?4000:undefined);
 }
 
 // ════════ Inventur je Lagerort (Paket 4, G3) ════════
@@ -2614,6 +2849,8 @@ window.NTPantry={
   openStock:openStock,stockStart:stockStart,stockStep:stockStep,stockInput:stockInput,stockSet:stockSet,stockBack:stockBack,
   stockCancel:stockCancel,stockBook:stockBook,openReport:openReport,reportToggle:reportToggle,
   toggleHints:toggleHints,monthCheck:monthCheck,monthDismiss:monthDismiss,
+  shopAskOpen:shopAskOpen,shopPick:shopPick,shopSkip:shopSkip,shopAskScan:shopAskScan,shopInfo:shopInfo,shopScan:shopScan,
+  plasticOf:plasticOf,setPlastic:setPlastic,setPlRemind:setPlRemind,plRemind:plRemind,
   usage:function(id){var it=byId(id);return it?usage(it):null;},
   count:function(){return items().length;},list:function(){return items().slice();},lowCount:function(){return items().filter(low).length;},
   Sync:Sync

@@ -1474,7 +1474,7 @@ const EXPECTED_NAMESPACES = [
           { bon: 'H-MILCH FETTARM 1,5%', name: 'H-Milch', stueck: 2, g: 1000, preis: 1.98 },
           { bon: 'PFAND 0,25', name: 'Pfand', stueck: 6 }, { bon: 'RABATT 10%', name: 'Rabatt', stueck: 1 },
           { bon: 'TRAGETASCHE', name: 'Tragetasche', stueck: 1 }, { bon: 'SUMME EUR', name: 'Summe', stueck: 1 },
-          { bon: 'JOGH.NAT.3,8%', name: 'Joghurt natur', stueck: 4, g: 500 },
+          { bon: 'SPEISEQUARK NAT.', name: 'Quark natur', stueck: 4, g: 500 },
           { bon: 'BANANEN', name: 'Bananen', stueck: 1, g: 612 },
           { bon: 'ZEITSCHRIFT', name: 'Zeitschrift', stueck: 1, vorrat: false },
           { bon: 'TK SPINAT', name: 'TK-Spinat', stueck: 1, g: 450 }] }));
@@ -1489,7 +1489,7 @@ const EXPECTED_NAMESPACES = [
       const rows = await ev(() => [...document.querySelectorAll('#pantryFound .pantry-found')].map((r) => ({
         n: r.querySelector('.pantry-found-n').value, q: r.querySelector('.pantry-found-q input').value,
         loc: r.querySelector('.pantry-found-loc').value, cat: r.querySelector('.pantry-found-cat').value, note: (r.querySelector('small') || {}).textContent || '' })));
-      out.bonRows = rows.length === 4 && rows.map((r) => r.n).join('|') === 'H-Milch|Joghurt natur|Bananen|TK-Spinat'
+      out.bonRows = rows.length === 4 && rows.map((r) => r.n).join('|') === 'H-Milch|Quark natur|Bananen|TK-Spinat'
         && rows[0].q === '2' && rows[0].loc === 'vorrat' && /Zettel — wird abgehakt/.test(rows[0].note) && /Bon: H-MILCH FETTARM/.test(rows[0].note)
         && rows[1].loc === 'kuehl' && rows[1].cat === 'milch' && rows[3].loc === 'tk' && /abgehakt/.test(rows[2].note)
         && !JSON.stringify(rows).includes('1,98') && !JSON.stringify(rows).includes('1.98');
@@ -1501,8 +1501,8 @@ const EXPECTED_NAMESPACES = [
       const bon = await ev((ids) => {
         const by = (n) => S.pantry.find((x) => x.n === n), milk = by('H-Milch'), sm = S.shopList.find((x) => x.id === ids[0]), sb = S.shopList.find((x) => x.id === ids[1]);
         const kauf = S.pantryLog.filter((e) => e.pid === milk.id && e.k === 'kauf');
-        return { milk: milk.q, kauf: kauf.length, src: kauf[0] && kauf[0].src, est: milk.lots.some((l) => l.estimated), jog: by('Joghurt natur') && by('Joghurt natur').q,
-          jogLoc: by('Joghurt natur') && by('Joghurt natur').loc, ban: by('Bananen') && by('Bananen').q, spinat: !!by('TK-Spinat'), pfand: !!by('Pfand'),
+        return { milk: milk.q, kauf: kauf.length, src: kauf[0] && kauf[0].src, est: milk.lots.some((l) => l.estimated), jog: by('Quark natur') && by('Quark natur').q,
+          jogLoc: by('Quark natur') && by('Quark natur').loc, ban: by('Bananen') && by('Bananen').q, spinat: !!by('TK-Spinat'), pfand: !!by('Pfand'),
           ticked: !!(sm && sm.d && sb && sb.d), stock: sm && sm.stock && sm.stock.log === (kauf[0] && kauf[0].id), price: JSON.stringify(S).includes('1.98'),
           closed: !document.getElementById('pantryPhotoOv').classList.contains('open') };
       }, shopIds);
@@ -1541,7 +1541,7 @@ const EXPECTED_NAMESPACES = [
       await page.locator('#pantryItemOv.open').waitFor();
       await page.click('#pantryItemOv [data-act="NTPantry.saveItem"]');
       out.serialNew = await ev((nu) => { const l = S.pantry.find((x) => x.n === 'P4-Linsen'); return !!l && l.q === 1 && l.g === 500 && l.bc[0] === nu; }, codes.nu);
-      // G3: Inventur im Kühlschrank — Joghurt 3 → 1, Butter „Ist weg“, Joghurt natur „stimmt“
+      // G3: Inventur im Kühlschrank — Joghurt 3 → 1, Butter „Ist weg“, Quark natur „stimmt“
       await ev(() => { document.querySelectorAll('.ov.open').forEach((o) => o.classList.remove('open')); NTPantry.open(); NTPantry.openMore(); });
       await page.click('#pantryMoreOv [data-act="NTPantry.openStock"]');
       await page.click('#pantryStockBody [data-act="NTPantry.stockStart"][data-args=\'["kuehl"]\']');
@@ -1644,6 +1644,111 @@ const EXPECTED_NAMESPACES = [
     const newErr = errors.length - errBefore;
     if (newErr) { pantry5Fail++; console.log(`  x   Vorrat Paket 4: ${newErr} neue(r) Fehler, siehe unten.`); }
     if (!pantry5Fail) console.log('  ok  Vorrat Paket 4: Kassenbon ohne Preise mit Bestätigung und Abhaken ohne Doppelbuchung, Serienscan mit Sperre/Liste/Rückgängig, Inventur mit Entwurf und einer Bestätigung, Monatsrückblick, gebündelte Hinweise, Auswertung im Verlauf.');
+  }
+
+  // 12g. #386: Zettel → Vorrat mit Abgleich (direkt bei eindeutigem Namen,
+  //      Auswahl bei Grundwort, Wahl gemerkt), Kassenbon mit Kaufdatum erkennt
+  //      schon Eingebuchtes, 🧴 auf dem Zettel und in der Auswertung, Erinnerung.
+  let plFail = 0;
+  {
+    const errBefore = errors.length;
+    const out = {};
+    let keep = null;
+    const ev = (fn, a) => page.evaluate(fn, a);
+    try {
+      keep = await ev(() => {
+        const k = JSON.stringify({ shop: S.shopList, shopTomb: S.shopTomb || {}, pantry: S.pantry || [], log: S.pantryLog || [], tomb: S.pantryTomb || {},
+          map: S.pantryShopMap || null, rem: !!S.plRemind });
+        document.querySelectorAll('.ov.open').forEach((o) => o.classList.remove('open'));
+        S.shopList = []; S.shopTomb = {}; S.pantryTomb = {}; S.pantryLog = []; delete S.pantryShopMap; delete S.plRemind;
+        S.pantry = [
+          { id: 'pl-nud', n: 'Nudeln', ic: '🍝', loc: 'vorrat', c: 'vorrat', q: 1, g: 500, min: 0, pl: 1, rev: 1 },
+          { id: 'pl-sal', n: 'Geflügelsalami', ic: '🥓', loc: 'kuehl', c: 'fleisch', q: 0, g: 0, min: 0, rev: 1 },
+          { id: 'pl-gur', n: 'Gurke', ic: '🥒', loc: 'kuehl', c: 'obst', q: 0, g: 0, min: 0, pl: 0, rev: 1 },
+        ];
+        saveS(); NTShop.open();
+        return k;
+      });
+      // eindeutig (gleicher Name) → direkt, 🧴 in der Zeile
+      const a = await ev(() => {
+        const it = NTShop.add('Nudeln', '', '', '');
+        const badge = /🧴/.test(document.getElementById('shopList').textContent);
+        NTShop.toggle(it.id);
+        const s = S.shopList.find((x) => x.id === it.id);
+        return { badge, q: S.pantry.find((x) => x.id === 'pl-nud').q, stock: !!(s.stock && s.stock.pid === 'pl-nud') };
+      });
+      await page.waitForTimeout(50);
+      out.direct = a.badge && a.q === 2 && a.stock && await ev(() => !document.getElementById('pantryShopOv').classList.contains('open'));
+      // nur übers Grundwort → Auswahl, Wahl per Klick, danach gemerkt
+      const sid = await ev(() => { const it = NTShop.add('Salami', '', '', ''); NTShop.toggle(it.id); return it.id; });
+      await page.locator('#pantryShopOv.open').waitFor();
+      const asked = await ev(() => S.pantry.find((x) => x.id === 'pl-sal').q === 0 && /Geflügelsalami/.test(document.getElementById('pantryShopBody').textContent));
+      await page.click('#pantryShopBody [data-act="NTPantry.shopPick"][data-args=\'["pl-sal"]\']');
+      const picked = await ev((id) => ({ q: S.pantry.find((x) => x.id === 'pl-sal').q, closed: !document.getElementById('pantryShopOv').classList.contains('open'),
+        line: /→ Vorrat: Geflügelsalami/.test(document.getElementById('shopList').textContent) || (NTShop.toggleDone(), /→ Vorrat: Geflügelsalami/.test(document.getElementById('shopList').textContent)),
+        stock: S.shopList.find((x) => x.id === id).stock.pid }), sid);
+      const again = await ev(() => { NTShop.clearDone(); const it = NTShop.add('Salami', '', '', ''); NTShop.toggle(it.id); return S.pantry.find((x) => x.id === 'pl-sal').q; });
+      await page.waitForTimeout(50);
+      out.choice = asked && picked.q === 1 && picked.closed && picked.line && picked.stock === 'pl-sal' && again === 2
+        && await ev(() => !document.getElementById('pantryShopOv').classList.contains('open'));
+      // Kassenbon von heute: Nudeln schon vom Zettel gebucht → abgewählt; Tomaten fehlen → vorgewählt
+      await ev(() => {
+        const d = new Date(), today = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        window.__pl = { c: window.callClaude, u: window.canUseAi };
+        window.canUseAi = () => true;
+        window.callClaude = (m, content, max, ok) => ok(JSON.stringify({ datum: today, artikel: [
+          { bon: 'NUDELN', name: 'Nudeln', stueck: 1 }, { bon: 'TOMATEN', name: 'Tomaten', stueck: 2 }] }));
+        NTPantry.open(); NTPantry.openReceipt();
+        const fake = document.createElement('canvas'); fake.width = 4; fake.height = 4;
+        const b64 = fake.toDataURL('image/jpeg').split(',')[1];
+        NTPantry.photosChosen({ files: [new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'bon.jpg', { type: 'image/jpeg' })] });
+      });
+      await page.waitForFunction(() => !document.getElementById('pantryPhotoBtn').disabled);
+      await page.click('#pantryPhotoBtn');
+      const rows = await ev(() => ({ st: document.getElementById('pantryPhotoStatus').textContent, r: [...document.querySelectorAll('#pantryFound .pantry-found')].map((r) => ({
+        n: r.querySelector('.pantry-found-n').value, on: r.querySelector('.pantry-found-on input').checked, note: (r.querySelector('small') || {}).textContent || '' })) }));
+      await page.click('#pantryFound [data-act="NTPantry.foundApply"]');
+      const bon = await ev(() => ({ nud: S.pantry.find((x) => x.id === 'pl-nud').q, tom: (S.pantry.find((x) => x.n === 'Tomaten') || {}).q }));
+      out.bonDup = /Bon vom/.test(rows.st) && /schon eingebucht/.test(rows.st) && rows.r.length === 2
+        && !rows.r[0].on && /schon eingebucht/.test(rows.r[0].note) && /🧴/.test(rows.r[0].note)
+        && rows.r[1].on && /fehlt noch/.test(rows.r[1].note) && bon.nud === 2 && bon.tom === 2;
+      // Auswertung: Plastik-Anteil (Nudeln 1 Kauf mit Angabe; Salami 2 und Tomaten 2 ohne)
+      const rep = await ev(() => { NTPantry.openReport(); return document.getElementById('pantryReport').textContent; });
+      out.report = /In Plastik gekauft: 100 %/.test(rep) && /1 von 5 Packungen, 4 ohne Angabe/.test(rep) && /Nudeln/.test(rep);
+      // Verpackung von Hand im Artikel und am Zettel; Erinnerung oben auf dem Zettel
+      const man = await ev(() => {
+        document.querySelectorAll('.ov.open').forEach((o) => o.classList.remove('open'));
+        const tom = S.pantry.find((x) => x.n === 'Tomaten');
+        NTPantry.openItem(tom.id); document.getElementById('pantryItemPl').value = '1'; NTPantry.saveItem();
+        NTPantry.setPlRemind(true); NTShop.open();
+        const g = NTShop.add('Gurke', '', '', ''); NTShop.add('Tomaten', '', '', '');
+        const hint = document.getElementById('shopPlHint').textContent;
+        NTShop.openItem(g.id); document.getElementById('shopItemPl').value = '1'; NTShop.saveItem();
+        return { tom: S.pantry.find((x) => x.n === 'Tomaten').pl, hint, gur: S.pantry.find((x) => x.id === 'pl-gur').pl,
+          hint2: document.getElementById('shopPlHint').textContent };
+      });
+      out.manual = man.tom === 1 && /1 Artikel ist/.test(man.hint) && /Tomaten/.test(man.hint) && !/Gurke/.test(man.hint)
+        && man.gur === 1 && /2 Artikel sind/.test(man.hint2);
+    } catch (e) { record('Plastik/Zettel (#386)', e.message); }
+    await ev((k) => {
+      document.querySelectorAll('.ov.open').forEach((o) => o.classList.remove('open'));
+      if (window.__pl) { window.callClaude = window.__pl.c; window.canUseAi = window.__pl.u; }
+      if (!k) return;
+      const o = JSON.parse(k);
+      S.shopList = o.shop; S.shopTomb = o.shopTomb; S.pantry = o.pantry; S.pantryLog = o.log; S.pantryTomb = o.tomb;
+      if (o.map) S.pantryShopMap = o.map; else delete S.pantryShopMap;
+      if (o.rem) S.plRemind = 1; else delete S.plRemind;
+      saveS(); NTShop.render(); NTPantry.render();
+    }, keep).catch(() => {});
+    for (const [k, v] of Object.entries({ direct: 'Abhaken mit gleichem Namen bucht direkt, 🧴 in der Zeile',
+      choice: 'nur Grundwort → Auswahl, Wahl bucht und wird gemerkt, „→ Vorrat: …“ am Erledigten',
+      bonDup: 'Kassenbon mit Datum: schon Eingebuchtes abgewählt, Fehlendes vorgewählt, keine Doppelbuchung',
+      report: 'Auswertung: Plastik-Anteil je Monat', manual: 'Verpackung von Hand (Artikel und Zettel), Erinnerung oben auf dem Zettel' })) {
+      if (!out[k]) { plFail++; console.log('  x   Plastik/Zettel (#386): ' + v); }
+    }
+    const newErr = errors.length - errBefore;
+    if (newErr) { plFail++; console.log(`  x   Plastik/Zettel (#386): ${newErr} neue(r) Fehler, siehe unten.`); }
+    if (!plFail) console.log('  ok  Plastik/Zettel (#386): Abhaken gleicht mit Gekauftem ab (direkt/Auswahl/gemerkt), Kassenbon erkennt schon Eingebuchtes am Kaufdatum, 🧴 auf Zettel, im Bon und in der Auswertung, Erinnerung.');
   }
 
   // 7b6. Paket 5: Rezept-Foto am Einkaufszettel. Ganzer Weg per Klick mit
@@ -2112,10 +2217,10 @@ const EXPECTED_NAMESPACES = [
 
   await browser.close();
 
-  if (errors.length || nsFail || badExports.length || deadHandlers.length || delegationFail || stack.length || deadFeatActs.length || remindFail || tabFail || kbFail || dietFail || pickFail || bookFail || pantryFail || pantry2Fail || pantry3Fail || pantry4Fail || pantry5Fail || shop5Fail || tourFail) {
+  if (errors.length || nsFail || badExports.length || deadHandlers.length || delegationFail || stack.length || deadFeatActs.length || remindFail || tabFail || kbFail || dietFail || pickFail || bookFail || pantryFail || pantry2Fail || pantry3Fail || pantry4Fail || pantry5Fail || plFail || shop5Fail || tourFail) {
     console.error('\nFEHLER:');
     [...new Set(errors)].forEach((e) => console.error('  x   ' + e));
-    console.error(`\n${errors.length + nsFail + badExports.length + deadHandlers.length + delegationFail + stack.length + deadFeatActs.length + remindFail + tabFail + kbFail + dietFail + pickFail + bookFail + pantryFail + pantry2Fail + pantry3Fail + pantry4Fail + pantry5Fail + shop5Fail + tourFail} Problem(e).`);
+    console.error(`\n${errors.length + nsFail + badExports.length + deadHandlers.length + delegationFail + stack.length + deadFeatActs.length + remindFail + tabFail + kbFail + dietFail + pickFail + bookFail + pantryFail + pantry2Fail + pantry3Fail + pantry4Fail + pantry5Fail + plFail + shop5Fail + tourFail} Problem(e).`);
     process.exit(1);
   }
   console.log('\nRauchtest bestanden.');

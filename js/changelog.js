@@ -2,6 +2,12 @@
 // NutriTrack – Versions-Changelog für den "Was ist neu"-Dialog.
 // Ausgelagert aus index.html (v0.204). Klassisches Script, exportiert window.CHANGELOG.
 window.CHANGELOG=[
+  {v:'0.365',items:[
+    {icon:'🔁',text:'<b>Kein doppeltes Einbuchen mehr</b>: Beim Abhaken auf dem Einkaufszettel sucht die App das schon einmal gekaufte Produkt im Vorrat. Passt es eindeutig, wird direkt gebucht; sonst fragt eine kurze Auswahl — mit „📷 Produkt scannen“. Die Wahl wird gemerkt. Unter einem abgehakten Artikel steht „→ Vorrat: …“ zum Ändern.',where:'Einkaufszettel → Vorrat'},
+    {icon:'🧾',text:'<b>Kassenbon prüft auf Doppelte</b>: Die App liest das Kaufdatum vom Bon. Was an dem Tag schon eingebucht wurde (z. B. vom Zettel), ist abgewählt; was fehlt, wird als „fehlt noch“ vorgeschlagen.',where:'Vorrat · Kassenbon'},
+    {icon:'🧴',text:'<b>Plastik ja/nein</b>: Ein 🧴 zeigt auf Zettel und im Vorrat, was in Plastik verpackt ist — aus Open Food Facts beim Scannen oder von Hand unter „Verpackung“, die App merkt es sich. Die Auswertung zeigt je Monat den Plastik-Anteil deiner Einkäufe. Auf Wunsch erinnert die App beim Einkauf (Vorrat → ⋯ Mehr).',where:'Einkaufszettel · Vorrat'},
+    {icon:'🏷️',text:'<b>Scannen am Einkaufszettel</b>: Ein gescannter Artikel hakt den passenden Eintrag ab und kommt gleich in den Vorrat.',where:'Einkaufszettel'}
+  ]},
   {v:'0.364',items:[
     {icon:'💾',text:'<b>„Änderungen speichern?“ nur noch bei echten Änderungen</b>: Getipptes und wieder Gelöschtes, ein Häkchen hin und zurück oder ein schon gespeicherter Eintrag (z. B. „＋ Hinzufügen“ bei Medizin & Gaben) lösen keine Rückfrage mehr aus. „Speichern“ in der Rückfrage schließt danach auch Dialoge, die nach dem Speichern offen bleiben.',where:'Alle Dialoge'}
   ]},

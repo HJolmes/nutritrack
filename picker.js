@@ -1185,7 +1185,7 @@ function scanFor(opts){
   var ov=document.getElementById('pickerOv');
   if(ov&&!((+ov.style.zIndex||0)>301))ov.style.zIndex='301';
 }
-// Name, Packungsgröße in Gramm (oder ml), Kategorien und Lagerhinweis aus Open Food Facts, sonst null.
+// Name, Packungsgröße in Gramm (oder ml), Kategorien, Lagerhinweis und Plastik aus Open Food Facts, sonst null.
 function _pickerOffProduct(p){
   if(!p)return null;
   var name=String(p.product_name_de||p.product_name||'').trim();
@@ -1198,7 +1198,9 @@ function _pickerOffProduct(p){
   }
   // Kategorien für den üblichen Lagerort (NTPantry, pantryOffPlace).
   return {name:name,g:g>0?g:0,cats:Array.isArray(p.categories_tags)?p.categories_tags.slice(0,40):[],
-    keep:String(p.conservation_conditions_de||p.conservation_conditions||'').slice(0,400)};
+    keep:String(p.conservation_conditions_de||p.conservation_conditions||'').slice(0,400),
+    // Plastik ja/nein laut Verpackungsangaben (#386): 1 | 0 | null.
+    pl:pantryOffPlastic(p)};
 }
 function _pickerScanHit(code){
   var o=_pickerScanFor;if(!o)return;

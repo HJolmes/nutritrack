@@ -1876,6 +1876,104 @@ function pantryMatch(items,name,mem,log){
   if(cands.length===1)return {it:cands[0],cands:cands,src:src};
   return {it:null,cands:pantryRankCands(cands,k,log),src:'choice'};
 }
+// Vorrats-Artikel zu einem Namen vom Einkaufszettel (#386), auch ohne Bestand
+// (schon einmal gekauft genügt). src: 'mem' gemerkte Zuordnung, 'name' gleicher
+// Name, 'word' eindeutig als ganzes Wort oder zusammengeschrieben, 'guess'
+// eindeutig nur über das Grundwort, 'choice' mehrdeutig (nach Wahrscheinlichkeit
+// sortiert, nichts gewählt); sonst null. `mem` = {Schlüssel: {p: Artikel-ID}}.
+/** @param {Array<any>} items @param {string} name @param {any} [mem] @param {Array<any>} [log] */
+function pantryShopMatch(items,name,mem,log){
+  var k=pantryKey(name);
+  if(!k)return null;
+  var all=(items||[]).filter(function(it){return it&&it.id&&it.n;});
+  var m=mem&&mem[k];
+  if(m&&m.p){
+    var hit=all.filter(function(it){return it.id===m.p;})[0];
+    if(hit)return {it:hit,cands:[hit],src:'mem'};
+  }
+  var exact=all.filter(function(it){return pantryKey(it.n)===k;});
+  if(exact.length)return {it:exact[0],cands:exact,src:'name'};
+  var src='word';
+  var cands=all.filter(function(it){return _pantryWordHit(k,pantryKey(it.n));});
+  if(!cands.length){src='guess';cands=all.filter(function(it){return _pantryTailHit(k,pantryKey(it.n));});}
+  if(!cands.length)return null;
+  if(cands.length===1)return {it:cands[0],cands:cands,src:src};
+  return {it:null,cands:pantryRankCands(cands,k,log),src:'choice'};
+}
+// Wie viele Stück eines Artikels am Tag `date` (JJJJ-MM-TT, Ortszeit) als Kauf
+// eingebucht wurden — gleich aus welcher Quelle, Rückgängiges zählt nicht.
+// Damit erkennt der Kassenbon, was der Zettel schon gebucht hat (#386).
+/** @param {Array<any>} log @param {string} date @param {string} pid */
+function pantryBoughtOn(log,date,pid){
+  var q=0;
+  (log||[]).forEach(function(e){
+    if(!e||e.u||e.k!=='kauf'||e.pid!==pid||!(+e.d>0))return;
+    var d=new Date(+e.t||0);
+    if(d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())===date)q+=+e.d;
+  });
+  return _pantryR3(q);
+}
+// Kaufdatum vom Bon (`"datum":"JJJJ-MM-TT"` in der KI-Antwort): nur ein echtes
+// Datum, nicht nach `todayStr` und nicht älter als `days` Tage; sonst ''.
+/** @param {string} text @param {string} todayStr @param {number} [days] */
+function pantryReceiptDate(text,todayStr,days){
+  var m=/"datum"\s*:\s*"(\d{4})-(\d{2})-(\d{2})"/.exec(String(text||''));
+  if(!m)return '';
+  var d=new Date(+m[1],+m[2]-1,+m[3]);
+  if(d.getFullYear()!==+m[1]||d.getMonth()!==+m[2]-1||d.getDate()!==+m[3])return '';
+  var s=m[1]+'-'+m[2]+'-'+m[3],ago=pantryDays(todayStr,s);
+  if(ago===null||ago<0||ago>(days===undefined?60:days))return '';
+  return s;
+}
+// Plastik ja/nein aus einem Open-Food-Facts-Produkt (#386): Materialien aus
+// `packagings[].material`, `packaging_materials_tags`, `packaging_tags` und dem
+// Freitext `packaging`. Irgendein Kunststoff → 1; sonst Verbund (Getränkekarton,
+// enthält meist Folie) → null, der Mensch entscheidet; sonst nur Glas, Papier,
+// Pappe, Metall, Holz → 0; keine Angabe → null.
+var PANTRY_PL_YES=/(^|-)(plastic|plastics|pet|pete|hdpe|ldpe|pp|ps|pvc|pla|polypropylene|polyethylene|polystyrene|polypropylen|polyethylen|polystyrol|other-plastics|bioplastic)(-|$)|plasti|kunststoff/;
+var PANTRY_PL_MIX=/tetra|composite|verbund|beverage-carton|getraenkekarton|mixed-material/;
+var PANTRY_PL_NO=/(^|-)(glass|glas|paper|papier|cardboard|karton|pappe|paperboard|metal|metall|aluminium|aluminum|alu|steel|stahl|tin|weissblech|wood|holz|cork|kork)(-|$)/;
+/** @param {any} p */
+function pantryOffPlastic(p){
+  if(!p||typeof p!=='object')return null;
+  var t=[];
+  (Array.isArray(p.packagings)?p.packagings:[]).forEach(function(x){if(x&&x.material)t.push(x.material);});
+  ['packaging_materials_tags','packaging_tags'].forEach(function(f){if(Array.isArray(p[f]))t=t.concat(p[f]);});
+  String(p.packaging||'').split(/[,;\/]/).forEach(function(x){t.push(x);});
+  var n=t.map(function(x){
+    return String(x||'').toLowerCase().trim().replace(/^[a-z]{2}:/,'').replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').replace(/[\s_]+/g,'-');
+  }).filter(Boolean);
+  if(n.some(function(x){return PANTRY_PL_YES.test(x);}))return 1;
+  if(n.some(function(x){return PANTRY_PL_MIX.test(x);}))return null;
+  if(n.some(function(x){return PANTRY_PL_NO.test(x);}))return 0;
+  return null;
+}
+// Plastik im Monat (#386): Käufe (Verlauf `kauf`, nicht rückgängig) eines Monats
+// `month` (JJJJ-MM) in Stück, davon in Plastik und ohne Angabe; Plastik je
+// Artikel aus `items` (Feld `pl`: 1 ja, 0 nein, fehlt = unbekannt).
+// {q, pl, unk, share: Prozent Plastik unter den Käufen mit Angabe (null ohne), top}
+/** @param {Array<any>} log @param {Array<any>} items @param {string} month */
+function pantryPlasticMonth(log,items,month){
+  /** @type {Object<string,any>} */
+  var by={},pls={};
+  (items||[]).forEach(function(it){if(it&&it.id)by[it.id]=it;});
+  var q=0,pl=0,unk=0;
+  (log||[]).forEach(function(e){
+    if(!e||e.u||e.k!=='kauf'||!(+e.d>0))return;
+    var d=new Date(+e.t||0);
+    if(d.getFullYear()+'-'+pad(d.getMonth()+1)!==month)return;
+    var it=by[e.pid],v=it?it.pl:undefined,a=+e.d;
+    q+=a;
+    if(v===1){
+      pl+=a;var k=e.pid;
+      if(!pls[k])pls[k]={n:String(it.n||e.n||''),ic:String(it.ic||e.ic||''),q:0};
+      pls[k].q=_pantryR3(pls[k].q+a);
+    }else if(v!==0)unk+=a;
+  });
+  var known=q-unk;
+  var top=Object.keys(pls).map(function(k){return pls[k];}).sort(function(a,b){return b.q-a.q||a.n.localeCompare(b.n,'de');});
+  return {q:_pantryR1(q),pl:_pantryR1(pl),unk:_pantryR1(unk),share:known>0?Math.round(pl/known*100):null,top:top};
+}
 // Vorschlag für einen Eintrag: eine Zeile je Vorrats-Artikel (gleiche Artikel
 // zusammengefasst), mehrdeutige Namen als eigene Auswahl-Zeile.
 // {keys, names, it, cands, src, grams, known}: known = Gramm aller Zeilen bekannt.

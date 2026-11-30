@@ -1965,3 +1965,85 @@ test('NTXlsx: gueltiges ZIP mit Blaettern, Datum als Seriennummer, Text escaped'
   assert.match(txt, /<c r="A2" s="1"><v>46339<\/v><\/c>/);
   assert.match(txt, /Brot &amp; &lt;Butter&gt;/);
 });
+test('pantryShopMatch: gemerkt, gleicher Name, Wort, Grundwort, mehrdeutig, auch ohne Bestand (#386)', () => {
+  const C = load({});
+  const items = [
+    { id: 'm', n: 'Milch', q: 0 }, { id: 'h', n: 'H-Milch 1,5 %', q: 1 },
+    { id: 'g', n: 'Geflügelsalami', q: 0 }, { id: 'n', n: 'Nudeln', q: 2 },
+  ];
+  assert.equal(C.pantryShopMatch(items, 'Milch').it.id, 'm');          // gleicher Name, Bestand 0 zählt
+  assert.equal(C.pantryShopMatch(items, 'Milch').src, 'name');
+  assert.equal(C.pantryShopMatch(items, 'Nudeln Vollkorn').src, 'word');
+  assert.equal(C.pantryShopMatch(items, 'Nudeln Vollkorn').it.id, 'n');
+  const g = C.pantryShopMatch(items, 'Salami');
+  assert.equal(g.src, 'guess'); assert.equal(g.it.id, 'g');
+  assert.equal(C.pantryShopMatch(items, 'Milch fettarm').it.id, 'm');  // ganzes Wort
+  const amb = C.pantryShopMatch(items, 'Milch Nudeln');
+  assert.equal(amb.src, 'choice'); assert.equal(amb.it, null); assert.equal(amb.cands.length, 2);
+  assert.equal(C.pantryShopMatch(items, 'Pizza'), null);
+  assert.equal(C.pantryShopMatch(items, ''), null);
+  const mem = { [C.pantryKey('Milch fettarm')]: { p: 'h' } };
+  assert.equal(C.pantryShopMatch(items, 'Milch fettarm', mem).it.id, 'h');
+  assert.equal(C.pantryShopMatch(items, 'Milch fettarm', mem).src, 'mem');
+  // gemerkter Artikel gelöscht → Namenslogik
+  assert.equal(C.pantryShopMatch(items, 'Milch', { milch: { p: 'weg' } }).src, 'name');
+});
+test('pantryBoughtOn: Käufe eines Tages je Artikel, Rückgängiges und Verbrauch zählen nicht (#386)', () => {
+  const C = load({});
+  const t = (d, h) => new Date(d + 'T' + (h || '10') + ':00:00').getTime();
+  const log = [
+    { pid: 'm', k: 'kauf', d: 2, t: t('2026-11-28'), src: 'zettel' },
+    { pid: 'm', k: 'kauf', d: 1, t: t('2026-11-28', '23'), src: 'scan' },
+    { pid: 'm', k: 'kauf', d: 5, t: t('2026-11-28'), u: 1 },
+    { pid: 'm', k: 'verbrauch', d: -1, t: t('2026-11-28') },
+    { pid: 'm', k: 'korrektur', d: 1, t: t('2026-11-28') },
+    { pid: 'm', k: 'kauf', d: 1, t: t('2026-11-27') },
+    { pid: 'x', k: 'kauf', d: 1, t: t('2026-11-28') },
+  ];
+  assert.equal(C.pantryBoughtOn(log, '2026-11-28', 'm'), 3);
+  assert.equal(C.pantryBoughtOn(log, '2026-11-29', 'm'), 0);
+  assert.equal(C.pantryBoughtOn(null, '2026-11-28', 'm'), 0);
+});
+test('pantryReceiptDate: echtes Datum, nicht in der Zukunft, nicht zu alt (#386)', () => {
+  const C = load({});
+  const today = '2026-11-30';
+  assert.equal(C.pantryReceiptDate('{"datum":"2026-11-28","artikel":[]}', today), '2026-11-28');
+  assert.equal(C.pantryReceiptDate('{"datum": "2026-11-30"}', today), '2026-11-30');
+  assert.equal(C.pantryReceiptDate('{"datum":"2026-12-01"}', today), '');   // Zukunft
+  assert.equal(C.pantryReceiptDate('{"datum":"2026-02-30"}', today), '');   // gibt es nicht
+  assert.equal(C.pantryReceiptDate('{"datum":"2026-08-01"}', today), '');   // älter als 60 Tage
+  assert.equal(C.pantryReceiptDate('{"datum":""}', today), '');
+  assert.equal(C.pantryReceiptDate('', today), '');
+});
+test('pantryOffPlastic: Kunststoff → 1, nur Glas/Papier/Metall → 0, Verbund oder nichts → null (#386)', () => {
+  const C = load({});
+  assert.equal(C.pantryOffPlastic({ packagings: [{ material: 'en:plastic', shape: 'en:tray' }] }), 1);
+  assert.equal(C.pantryOffPlastic({ packaging_materials_tags: ['en:pp-5-polypropylene'] }), 1);
+  assert.equal(C.pantryOffPlastic({ packaging_tags: ['en:glass', 'en:pet-1-polyethylene-terephthalate'] }), 1); // Glas mit Kunststoffdeckel
+  assert.equal(C.pantryOffPlastic({ packaging: 'Plastikschale, Folie' }), 1);
+  assert.equal(C.pantryOffPlastic({ packaging: 'Kunststoff' }), 1);
+  assert.equal(C.pantryOffPlastic({ packaging_tags: ['en:glass', 'en:metal'] }), 0);
+  assert.equal(C.pantryOffPlastic({ packaging: 'Karton, Papier' }), 0);
+  assert.equal(C.pantryOffPlastic({ packaging_tags: ['en:tetra-pak'] }), null);
+  assert.equal(C.pantryOffPlastic({ packaging_tags: ['en:bottle'] }), null);  // Form ohne Material
+  assert.equal(C.pantryOffPlastic({ packaging_tags: ['en:plate'] }), null);   // „pla“ nur als ganzes Wort
+  assert.equal(C.pantryOffPlastic({}), null);
+  assert.equal(C.pantryOffPlastic(null), null);
+});
+test('pantryPlasticMonth: Käufe im Monat, Anteil Plastik unter bekannten, häufigste (#386)', () => {
+  const C = load({});
+  const t = (d) => new Date(d + 'T10:00:00').getTime();
+  const items = [{ id: 'j', n: 'Joghurt', ic: '🥛', pl: 1 }, { id: 'g', n: 'Gurke', pl: 0 }, { id: 'n', n: 'Nudeln' }];
+  const log = [
+    { pid: 'j', n: 'Joghurt', k: 'kauf', d: 3, t: t('2026-11-03') },
+    { pid: 'g', n: 'Gurke', k: 'kauf', d: 1, t: t('2026-11-04') },
+    { pid: 'n', n: 'Nudeln', k: 'kauf', d: 2, t: t('2026-11-05') },
+    { pid: 'j', n: 'Joghurt', k: 'kauf', d: 4, t: t('2026-11-05'), u: 1 },
+    { pid: 'j', n: 'Joghurt', k: 'verbrauch', d: -1, t: t('2026-11-06') },
+    { pid: 'j', n: 'Joghurt', k: 'kauf', d: 1, t: t('2026-10-30') },
+  ];
+  const r = C.pantryPlasticMonth(log, items, '2026-11');
+  assert.equal(r.q, 6); assert.equal(r.pl, 3); assert.equal(r.unk, 2); assert.equal(r.share, 75);
+  assert.equal(r.top.length, 1); assert.equal(r.top[0].n, 'Joghurt'); assert.equal(r.top[0].q, 3);
+  assert.equal(C.pantryPlasticMonth(log, items, '2026-09').share, null);
+});

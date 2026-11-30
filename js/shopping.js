@@ -590,16 +590,23 @@ function itemRow(it,done){
     :'<div style="width:22px;height:22px;border-radius:7px;border:2px solid var(--br);flex-shrink:0;"></div>';
   var nameStyle=done?'font-weight:700;font-size:13px;text-decoration:line-through;color:var(--mu);':'font-weight:700;font-size:14px;';
   var src=srcLine(it);
+  // Plastik (#386) und, abgehakt, wohin der Vorrat gebucht hat — mit Korrektur.
+  var pl=window.NTPantry&&NTPantry.plasticOf(it)===1;
+  var inv=done&&window.NTPantry?NTPantry.shopInfo(it):null;
+  var fix=done&&window.NTPantry&&window.NTFeat&&!NTFeat.isOff(NTFeat.byId('pantry'))
+    ?'<button type="button" data-act="NTPantry.shopAskOpen" data-args="'+esc(JSON.stringify([it.id]))+'" style="display:block;background:none;border:none;padding:2px 0 0;font-size:11px;font-weight:700;color:var(--g1);cursor:pointer;text-align:left;font-family:inherit;">'
+      +(inv?'→ Vorrat: '+esc(inv.n)+' · ändern':'→ In den Vorrat buchen')+'</button>':'';
   return '<div style="display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--br);">'
     +'<div style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;cursor:pointer;" data-act="NTShop.toggle" data-args="'+esc(JSON.stringify([it.id]))+'">'
       +box
       +'<div style="font-size:19px;flex-shrink:0;">'+esc(it.ic||'🛒')+'</div>'
       +'<div style="flex:1;min-width:0;">'
-        +'<div style="'+nameStyle+'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+esc(it.n)+'</div>'
+        +'<div style="'+nameStyle+'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+esc(it.n)+(pl?' <span title="in Plastik verpackt" aria-label="in Plastik verpackt">🧴</span>':'')+'</div>'
         +(it.q?'<div style="font-size:11px;color:var(--mu);margin-top:1px;">'+esc(it.q)+'</div>':'')
         +(src?'<div style="font-size:10px;color:var(--mu);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-style:italic;">'+esc(src)+'</div>':'')
       +'</div>'
     +'</div>'
+    +(fix?'<div style="flex-shrink:0;max-width:45%;">'+fix+'</div>':'')
     +'<button type="button" data-act="NTShop.openItem" data-args="'+esc(JSON.stringify([it.id]))+'" style="background:none;border:none;font-size:15px;color:var(--mu);padding:4px 2px;cursor:pointer;flex-shrink:0;">✏️</button>'
     +'</div>';
 }
@@ -613,6 +620,13 @@ function renderList(){
   var sub=document.getElementById('shopOvSub');
   if(sub)sub.textContent=op.length?(op.length+' offen'+(dn.length?' · '+dn.length+' erledigt':'')):(dn.length?'Alles erledigt ✓':'Noch nichts drauf');
 
+  // 🧴 Erinnerung beim Einkauf (#386, Option im Vorrat → ⋯ Mehr).
+  var ph=document.getElementById('shopPlHint');
+  if(ph){
+    var pls=window.NTPantry&&NTPantry.plRemind()?op.filter(function(it){return NTPantry.plasticOf(it)===1;}):[];
+    ph.innerHTML=pls.length?'<div class="shop-pl-hint">🧴 <b>'+pls.length+(pls.length===1?' Artikel ist':' Artikel sind')+' meist in Plastik verpackt:</b> '
+      +esc(pls.slice(0,5).map(function(it){return it.n;}).join(', '))+(pls.length>5?' …':'')+' — vielleicht gibt es sie lose, im Glas oder im Karton.</div>':'';
+  }
   var html='';
   if(!op.length){
     html+='<div style="font-size:13px;color:var(--mu);font-style:italic;padding:14px 2px;">'
@@ -890,6 +904,9 @@ function openItem(id){
   var sel=document.getElementById('shopItemCat');
   sel.innerHTML=allCats().map(function(c){return '<option value="'+c.id+'">'+esc(c.ic+' '+c.label)+'</option>';}).join('');
   sel.value=cat(it.c||'sonst').id;
+  var pv=window.NTPantry?NTPantry.plasticOf(it):(it.pl===1||it.pl===0?it.pl:null);
+  var ps=document.getElementById('shopItemPl');
+  if(ps)ps.value=pv===null?'':String(pv);
   var info=document.getElementById('shopItemSrc');
   if(info){
     var src=srcLine(it);
@@ -908,6 +925,10 @@ function saveItem(){
   it.q=document.getElementById('shopItemQty').value.trim();
   it.c=document.getElementById('shopItemCat').value||'sonst';
   it.ic=document.getElementById('shopItemIcon').value.trim()||'🛒';
+  // Plastik von Hand: am Eintrag und am passenden Vorrats-Artikel (#386).
+  var ps=/** @type {HTMLSelectElement|null} */ (document.getElementById('shopItemPl'));
+  var plv=ps&&(ps.value==='1'||ps.value==='0')?+ps.value:null;
+  if(ps){if(plv===null)delete it.pl;else it.pl=plv;if(window.NTPantry)NTPantry.setPlastic(it,plv);}
   it.rev=nextRev();
   // Die einzige Stelle, an der ein Mensch eine Kategorie bewusst setzt.
   rememberCat(it.n,it.c,it.ic);

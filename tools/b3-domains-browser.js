@@ -135,9 +135,9 @@ module.exports=async function domains(page,output,width){
   assert.equal(await page.evaluate(id=>S.pantry.find(p=>p.id===id).q,milk.id),4,'deleting the entry gives the stock back after confirmation');
   assert.ok(await page.evaluate(ev=>S.pantryLog.some(l=>l.ev===ev&&l.u),booked.ev),'the reversal is visible in the history');
   const repeat=await page.evaluate(()=>{
-    const first=NTShop.add('B3 Haferflocken','500 g','','');NTShop.toggle(first.id);
-    const second=NTShop.add('B3 Haferflocken','200 g','','');NTShop.toggle(second.id);
-    const stock=S.pantry.find(p=>p.n==='B3 Haferflocken'),bought=stock.q;
+    const first=NTShop.add('B3 Dinkelgrieß','500 g','','');NTShop.toggle(first.id);
+    const second=NTShop.add('B3 Dinkelgrieß','200 g','','');NTShop.toggle(second.id);
+    const stock=S.pantry.find(p=>p.n==='B3 Dinkelgrieß'),bought=stock.q;
     NTShop.toggle(second.id);
     return {bought,remaining:stock.q};
   });

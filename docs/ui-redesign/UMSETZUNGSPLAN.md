@@ -127,11 +127,22 @@ Regeln: je Karte genau eine gefüllte Hauptaktion; Farbe nie alleiniger Bedeutun
 
 ---
 
+## 3a. Ausführungsumgebung: lokale Session auf dem Rechner des Auftraggebers
+
+Der Orchestrator läuft als **lokale** Claude-Code-Session im geklonten Repo, nicht in der Cloud.
+
+- **Arbeits-Sessions = Subagenten** dieser Session (Agent-Werkzeug, Modell je Stufe wie in der Tabelle: `opus` bzw. `sonnet`). Jeder Subagent arbeitet in einem eigenen Git-Worktree auf dem Branch seiner Stufe; parallel nur, wo die Tabelle es erlaubt.
+- **Zugänge zuerst prüfen, nicht voraussetzen:** `gh auth status`, `npx wrangler whoami`, `git remote -v`, `node -v`. Fehlt ein Zugang oder ein Recht, die betroffene Stufe benennen und beim Auftraggeber nachfragen – nicht umgehen.
+- **PRs** legt der Orchestrator mit `gh` an. Gemergt wird erst nach ausdrücklicher Freigabe des Auftraggebers je PR; eine frühere Freigabe gilt nicht für den nächsten.
+- **Prüfungen lokal** vor jedem PR (Abschnitt „Regeln“); zusätzlich das CI-Ergebnis des PR abwarten.
+- **Geheimnisse sieht die Session nie im Klartext.** Werte gibt der Auftraggeber selbst ein (`! npx wrangler secret put NAME` im Prompt bzw. im Dashboard). Nichts davon in Dateien, Logs, Commits oder Chat.
+- **Testabzug:** Der Push eines Branches `claude/**` baut ihn automatisch; lokal zusätzlich `npx http-server@14.1.1 -p 8099 -s .` für Bildschirmfotos.
+
 ## 4. Vorgehen des Orchestrators
 
 1. **Lesen:** `CLAUDE.md`, `AGENTS.md`, `UEBERGABE.md`, dieses Dokument, die fünf Entwürfe.
 2. **Offene Punkte O1–O4** dem Auftraggeber in einer Nachricht vorlegen. Ohne Antwort gilt die Empfehlung nicht automatisch – nachfragen.
-3. **Je Stufe eine Arbeits-Session** starten (Modell laut Tabelle), Auftrag = Abschnitt der Stufe + Abschnitte 2–3 + die Regeln in Abschnitt 6. Die Session arbeitet auf dem genannten Branch und öffnet einen PR.
+3. **Je Stufe einen Subagenten** starten (Modell laut Tabelle), Auftrag = Abschnitt der Stufe + Abschnitte 2–3 + die Regeln in Abschnitt 6. Die Session arbeitet auf dem genannten Branch und öffnet einen PR.
 4. **Stufen nacheinander mergen.** Jede Stufe ändert `index.html` und die Versionszeilen; parallele PRs kollidieren dort. Parallel **entwickeln** dürfen nur die als „parallel“ markierten Stufen; der Versions-Bump (`node tools/bump.js`) passiert erst nach dem Rebase auf `main`.
 5. **Prüfung je PR durch den Orchestrator:** Diff lesen, alle Prüfungen aus Abschnitt 6 selbst laufen lassen, Bildschirmfotos bei 390 × 844 und 320 × 568 ansehen, gegen Entwurf und Korrekturen K1–K8 vergleichen. Mängel gehen zurück an dieselbe Arbeits-Session.
 6. **Freigabe durch den Menschen:** Der Orchestrator merged nicht selbst. Er nennt dem Auftraggeber PR und Testabzug (`https://nutritrack-preview.pages.dev/nutritrack/?ui=b4`, wird für Branches `claude/**` gebaut) und wartet auf dessen Freigabe.

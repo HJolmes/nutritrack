@@ -75,13 +75,26 @@ Schutz: Größenlimit je Stand (Vorschlag 10 MB, vorher an einem echten Backup m
 
 ---
 
+## 3a. Ausführungsumgebung: lokale Session auf dem Rechner des Auftraggebers
+
+Der Orchestrator läuft als **lokale** Claude-Code-Session im geklonten Repo, nicht in der Cloud.
+
+- **Arbeits-Sessions = Subagenten** dieser Session (Agent-Werkzeug, Modell je Stufe wie in der Tabelle: `opus` bzw. `sonnet`). Jeder Subagent arbeitet in einem eigenen Git-Worktree auf dem Branch seiner Stufe; parallel nur, wo die Tabelle es erlaubt.
+- **Zugänge zuerst prüfen, nicht voraussetzen:** `gh auth status`, `npx wrangler whoami`, `git remote -v`, `node -v`. Fehlt ein Zugang oder ein Recht, die betroffene Stufe benennen und beim Auftraggeber nachfragen – nicht umgehen.
+- **PRs** legt der Orchestrator mit `gh` an. Gemergt wird erst nach ausdrücklicher Freigabe des Auftraggebers je PR; eine frühere Freigabe gilt nicht für den nächsten.
+- **Prüfungen lokal** vor jedem PR (Abschnitt „Regeln“); zusätzlich das CI-Ergebnis des PR abwarten.
+- **Geheimnisse sieht die Session nie im Klartext.** Werte gibt der Auftraggeber selbst ein (`! npx wrangler secret put NAME` im Prompt bzw. im Dashboard). Nichts davon in Dateien, Logs, Commits oder Chat.
+- **Eingriffe in Cloudflare und GitHub führt der Orchestrator selbst aus** (`wrangler`, `gh`), aber jeden einzeln erst nach Bestätigung im Chat. Vor der Bestätigung nennt er den genauen Befehl, das Ziel und ob der Schritt umkehrbar ist. Das betrifft: R2-Bucket und Lebenszyklus-Regel, KV-Einträge, Pages-Projekt und Domain, Umleitungen, Worker-Deploy, Branch-Schutz, Dependabot, Repo-Sichtbarkeit, Abschalten der alten Adresse.
+- **Nur der Auftraggeber kann:** Anthropic-Schlüssel tauschen und Ausgabenlimit setzen (Anthropic-Konsole), neue Token-Werte eingeben, OneDrive-Daten und Microsoft-Registrierung löschen, auf den Handys umziehen (Stufe 6, Punkte 1–3), Rechtstexte liefern, eine externe Prüfung beauftragen.
+- **Nicht umkehrbar bzw. mit Außenwirkung – immer einzeln bestätigen lassen:** Repo privat stellen, alte Adresse abschalten, Cloud-Daten oder Buckets löschen, Geheimnisse entfernen, `ALLOWED_ORIGINS` kürzen.
+
 ## 4. Vorgehen des Orchestrators
 
 1. `CLAUDE.md`, `AGENTS.md`, `UEBERGABE.md`, dieses Dokument lesen.
 2. Offene Punkte P1–P6 jeweils vor der betroffenen Stufe abfragen.
-3. Je Stufe eine Arbeits-Session (Modell laut Tabelle), Auftrag = Abschnitt der Stufe + Abschnitte 2, 3, 6.
+3. Je Stufe ein Subagent (Modell laut Tabelle), Auftrag = Abschnitt der Stufe + Abschnitte 2, 3, 6.
 4. Jeden PR selbst prüfen (Diff, alle Prüfungen, bei Worker-Änderungen `node tools/worker-test.js`). Der Orchestrator merged nicht; der Auftraggeber gibt frei.
-5. **Menschliche Schritte** (mit „Hannes“ markiert) kann keine Session erledigen. Der Orchestrator nennt sie einzeln, mit genauer Stelle im jeweiligen Dashboard, und wartet auf Bestätigung.
+5. Mit „Hannes“ markierte Schritte: Was über `wrangler`/`gh` geht, führt der Orchestrator nach Bestätigung selbst aus (Abschnitt 3a). Den Rest nennt er einzeln mit genauer Stelle im jeweiligen Dashboard und wartet auf Bestätigung.
 6. Reihenfolge strikt einhalten: Kein Schritt, der die alte Adresse abschaltet oder OneDrive entfernt, bevor **beide** Nutzer auf der neuen Adresse wiederhergestellt und das bestätigt haben.
 
 ---
@@ -96,7 +109,7 @@ Schutz: Größenlimit je Stand (Vorschlag 10 MB, vorher an einem echten Backup m
 | 3 | Schriften selbst ausliefern | **Sonnet** (`claude-sonnet-5-5`) | `claude/nutritrack-v0.368` | – |
 | 4 | Auslieferung über Cloudflare Pages + Sicherheits-Header | **Sonnet** | `claude/nutritrack-v0.369` | 3 |
 | 5 | KI-Zugang je Person, Worker härten | **Opus** | `claude/nutritrack-v0.370` | – |
-| 6 | Umzug beider Nutzer, alte Adresse stilllegen, Repo privat | **Opus** begleitet, Hannes handelt | – | 2, 4, 5 |
+| 6 | Umzug beider Nutzer, alte Adresse stilllegen, Repo privat | **Opus** (Orchestrator selbst); Handys: Hannes | – | 2, 4, 5 |
 | 7 | OneDrive entfernen | **Sonnet** | `claude/nutritrack-v0.371` | 6 |
 | 8 | Geheimnisse, Repo-Schutz, Sicherheitsprüfung | **Opus** | `claude/nutritrack-fix-sicherheit` | 6 |
 | 9 | Impressum und Datenschutzerklärung einbinden | **Sonnet** | `claude/nutritrack-v0.372` | Texte von Hannes |
@@ -144,7 +157,7 @@ Modellwahl: Opus bei Kryptografie, Worker-Zugriffsschutz, Datenumzug und Prüfun
 - `OFF_USER_AGENT`: persönliche Adresse entfernen, Kontakt nach P4.
 - **Abnahme:** `tools/worker-test.js`: gültiger Code, gesperrter Code, Limit erreicht, falscher Code mehrfach → gesperrt; ohne Code funktionieren alle Nicht-KI-Funktionen.
 
-### Stufe 6 – Umzug (Opus begleitet, Hannes handelt)
+### Stufe 6 – Umzug (Orchestrator selbst, kein Subagent; Handys: Hannes)
 
 Voraussetzung: Stufen 2, 4, 5 sind gemergt und auf **beiden** Adressen live.
 
